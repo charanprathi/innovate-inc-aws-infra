@@ -31,16 +31,13 @@ ngrok http 8086
 
 ---
 
-## 4. Build, Deploy & Promote Changes (Terminal 1)
+## 4. CI/CD Build, Deploy & Promote via GHCR (Terminal 1)
 
-```powershell
-# Deploy to dev (default)
-.\local\deploy-local.ps1
-
-# Promote to staging and prod
-.\local\deploy-local.ps1 -Env staging
-.\local\deploy-local.ps1 -Env prod
-```
+* **Deploy to dev (Automatic):** Push changes under `app/**` to `main`.
+* **Promote dev image to staging and prod (One-Click):**
+  ```powershell
+  gh workflow run build-and-push.yml -f mode=promote-staging-prod
+  ```
 
 ---
 
