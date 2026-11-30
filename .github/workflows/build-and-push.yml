@@ -7,6 +7,15 @@ on:
     paths:
       - 'app/**'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Workflow action'
+        required: true
+        default: 'build-dev'
+        type: choice
+        options:
+          - build-dev
+          - promote-staging-prod
 
 env:
   REGISTRY: ghcr.io
@@ -21,6 +30,7 @@ concurrency:
 jobs:
   scan:
     name: Scan image (report only)
+    if: github.event_name == 'push' || github.event.inputs.mode == 'build-dev'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -43,6 +53,7 @@ jobs:
 
   publish:
     name: Build, push GHCR and update dev manifest
+    if: github.event_name == 'push' || github.event.inputs.mode == 'build-dev'
     needs: scan
     runs-on: ubuntu-latest
     permissions:
@@ -81,6 +92,41 @@ jobs:
           else
             git add "$manifest"
             git commit -m "ci: deploy ${GITHUB_SHA::7} to dev [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+
+  promote:
+    name: Promote dev image to staging and prod
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'promote-staging-prod'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Copy dev image to staging and prod manifests
+        run: |
+          DEV_IMAGE=$(grep -E '^[[:space:]]*image:' local/apps/dev/app-deploy.yaml | awk '{print $2}' | head -n 1)
+          if [ -z "$DEV_IMAGE" ]; then
+            echo "::error::Could not find image in local/apps/dev/app-deploy.yaml"
+            exit 1
+          fi
+          echo "Promoting $DEV_IMAGE to staging and prod..."
+
+          for manifest in local/apps/staging/app-deploy.yaml local/apps/prod/app-deploy.yaml; do
+            [ "$(grep -cE '^[[:space:]]*image:' "$manifest")" = "1" ] || { echo "::error::expected exactly one image line in $manifest"; exit 1; }
+            sed -i -E "s#^([[:space:]]*image:[[:space:]]*).+\$#\1${DEV_IMAGE}#" "$manifest"
+          done
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "Staging and prod already at ${DEV_IMAGE}; nothing to commit"
+          else
+            git add local/apps/staging/app-deploy.yaml local/apps/prod/app-deploy.yaml
+            git commit -m "ci: promote ${DEV_IMAGE##*:} to staging and prod [skip ci]"
             git pull --rebase origin main
             git push origin HEAD:main
           fi
